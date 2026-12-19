@@ -1,0 +1,25 @@
+[package]
+name = "ethcap"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-or-later"
+description = "Record one Ethereum mainnet block with the pre-state its execution touches, and re-verify the recording offline"
+repository = "https://github.com/emberian/eth-mainnet-block-recordings"
+exclude = ["mainnet/"]
+
+# Its own workspace, so a checkout inside another Cargo workspace still builds alone.
+[workspace]
+
+[[bin]]
+name = "ethcap"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+tiny-keccak = { version = "2", features = ["keccak"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+
+[profile.dev]
+debug = 0
+incremental = false
