@@ -1,16 +1,20 @@
 # Ethereum mainnet block recordings
 
-Fourteen Ethereum mainnet blocks, each recorded with everything needed to re-execute it
-offline. A recording holds the block, its receipts, the 256 headers before it, and the slice
-of state the block reads or writes. That state comes as Merkle-Patricia proofs against the
-state roots of headers N-1 and N, with the code of every touched contract. Beside the blocks
-are the codes of 26 named contracts. `ethcap` is the program that captures the recordings
-and re-verifies them without the network.
+Fourteen Ethereum mainnet blocks, recorded for offline re-execution. A
+recording holds the block, its receipts, the 256 headers before it, and a slice of state:
+the accounts and storage slots a trace of the block names. That state comes as
+Merkle-Patricia proofs against the state roots of headers N-1 and N, with the code of every
+touched contract. Beside the blocks are the codes of 26 named contracts. `ethcap` is the
+program that captures the recordings and checks them without the network.
+
+Two of the fourteen recordings, 26651203 and 26652316, hold all the state their execution
+reaches. The other twelve hold the tracer's set, and a re-execution reaches accounts and
+slots beyond it that the recording does not prove. [What was checked](#what-was-checked)
+gives the figures for each block.
 
 The recordings were made for the EVM work in
 [dregg-winter-workshop](https://github.com/emberian/dregg-winter-workshop), where Jaune (a
-Lean EVM) re-executes them and checks the result against every receipt and against header
-N's state root. Nothing here depends on that repository.
+Lean EVM) re-executes them. Nothing here depends on that repository.
 
 ## A recording
 
@@ -75,7 +79,7 @@ Sources (each block's `provenance` field gives the exact text):
   and the proofs come from mevblocker, blastapi and publicnode. These blocks were recorded
   after they had left publicnode's recent-state window.
 
-In both cases the touched set comes from `debug_traceBlockByNumber` with geth's
+In both cases the touched set starts from `debug_traceBlockByNumber` with geth's
 `prestateTracer` on `https://eth.drpc.org`. The tracer does not see the block's system
 operations, so those are added by the rules that define them:
 
@@ -84,6 +88,12 @@ operations, so those are added by the rules that define them:
 - the withdrawal and consolidation request contracts (EIP-7002, EIP-7251), at their
   counters and queue pointers;
 - the system address, the fee recipient and every withdrawal recipient.
+
+The tracer also omits state that a re-execution reads, such as contracts the block creates
+and recipients that did not exist at N-1. For two blocks that state was added: the touched
+set of 26651203 holds 110 accounts and slots that Jaune's replay reached beyond the
+tracer's set, and that of 26652316 holds 431. The other twelve were recorded without that
+step.
 
 All the contracts were recorded at block 26651402 from publicnode:
 
@@ -95,6 +105,53 @@ All the contracts were recorded at block 26651402 from publicnode:
   26651203's gas.
 
 Every endpoint is public and needs no API key.
+
+## What was checked
+
+Three checks were run on every block on 2026-12-19.
+
+- **Hash.** The recorded block hash equals the one `https://ethereum-rpc.publicnode.com`
+  returns for that number.
+- **`ethcap verify`.** The recording is consistent with its own headers, as described under
+  [Verify a recording](#verify-a-recording). This check does not execute the block.
+- **Re-execution.** The workshop's `evm-block-replay` (Jaune, as built there on
+  2026-12-18) ran the block on the recorded pre-state. It compares each transaction with
+  its recorded receipt in status, cumulative gas and logs, compares the block's gas with
+  the header, and compares the final value of every touched account and slot with what
+  header N's state root proves. It also counts what the execution reached that the
+  recording does not hold.
+
+All fourteen pass the first two. In the re-execution, every block agrees with all of its
+receipts and with the header's gas, and every touched account and slot ends at the value
+header N proves. The blocks differ in the last two columns:
+
+| Block | Hash | `ethcap verify` | Receipts agreeing | Reached beyond the recording | Final accounts outside the touched set |
+|---|---|---|---|---|---|
+| 26651203 | matches | passes | 281 of 281 | none | none |
+| 26652316 | matches | passes | 373 of 373 | none | none |
+| 26652317 | matches | passes | 200 of 200 | 74 accounts, 19 slots | 74 |
+| 26661076 | matches | passes | 120 of 120 | 10 accounts, 0 slots | 10 |
+| 26664656 | matches | passes | 222 of 222 | 20 accounts, 36 slots | 17 |
+| 26664657 | matches | passes | 325 of 325 | 85 accounts, 38 slots | 84 |
+| 26664658 | matches | passes | 243 of 243 | 41 accounts, 19 slots | 35 |
+| 26664659 | matches | passes | 307 of 307 | 63 accounts, 12 slots | 62 |
+| 26664660 | matches | passes | 244 of 244 | 17 accounts, 5 slots | 16 |
+| 26664661 | matches | passes | 196 of 196 | 49 accounts, 55 slots | 47 |
+| 26664662 | matches | passes | 215 of 215 | 55 accounts, 2 slots | 53 |
+| 26664663 | matches | passes | 252 of 252 | 21 accounts, 3 slots | 19 |
+| 26664664 | matches | passes | 243 of 243 | 38 accounts, 110 slots | 36 |
+| 26664665 | matches | passes | 241 of 241 | 20 accounts, 10 slots | 19 |
+
+For 26651203 and 26652316 the re-execution is complete: it reads nothing the recording does
+not prove at N-1, and Jaune's final state has no account outside the touched set.
+
+For the other twelve it is not. The replay ran with the accounts and slots in the fifth
+column missing from its pre-state, so it read them as empty accounts and zero slots. The
+recording holds no proof of that. The accounts in the last column are in Jaune's final
+state, and the recording holds no proof of their values at N either. Their receipts agree
+under that assumption, which is weaker than agreeing from proved state. Completing one of
+these recordings means recording it again with `--extra` (see below) from an endpoint that
+still serves state at N-1.
 
 ## Verify a recording
 
@@ -144,8 +201,9 @@ codes against their code hashes. The recording is then verified in full before `
 returns.
 
 `--extra FILE` adds accounts and slots to the touched set, one per line, as `0x<address>` or
-`0x<address> 0x<slot>`. A tracer can miss something a strict re-execution reaches; the
-workshop's `evm-block-replay --missing` writes this file for such cases.
+`0x<address> 0x<slot>`. The tracer misses state a re-execution reaches (twelve of the
+fourteen blocks here show it); the workshop's `evm-block-replay --missing` writes this file,
+and recording again with it is how 26651203 and 26652316 were completed.
 
 After recording, regenerate the manifest:
 
